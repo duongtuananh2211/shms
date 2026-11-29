@@ -1,0 +1,632 @@
+// SHMS – Hệ thống quản lý bệnh viện thông minh (MVP)
+// Các bảng chính theo Bảng 34 của báo cáo; bổ sung một số bảng hỗ trợ
+// (danh mục, lô thuốc, bộ đếm số thứ tự, phiên theo dõi sinh hiệu, cảnh báo).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ───────────────────────── 1. Tài khoản, vai trò, quyền ─────────────────────────
+
+model Role {
+  id          Int              @id @default(autoincrement())
+  code        String           @unique // ADMIN, RECEPTION, DOCTOR, NURSE, LAB, PHARMACIST, CASHIER, DIRECTOR
+  name        String
+  users       User[]
+  permissions RolePermission[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id    Int              @id @default(autoincrement())
+  code  String           @unique // "<chức năng>:<view|manage>", ví dụ "reception:manage"
+  name  String
+  roles RolePermission[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId       Int
+  permissionId Int
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model User {
+  id             Int       @id @default(autoincrement())
+  username       String    @unique
+  passwordHash   String
+  fullName       String
+  roleId         Int
+  role           Role      @relation(fields: [roleId], references: [id])
+  clinicId       Int? // phòng khám mặc định (bác sĩ, tiếp đón)
+  clinic         Clinic?   @relation(fields: [clinicId], references: [id])
+  wardId         Int? // khoa mặc định (điều dưỡng)
+  ward           Ward?     @relation(fields: [wardId], references: [id])
+  isActive       Boolean   @default(true)
+  failedAttempts Int       @default(0)
+  lockedUntil    DateTime?
+  lastLoginAt    DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  encounters          Encounter[]       @relation("EncounterDoctor")
+  prescriptions       Prescription[]    @relation("PrescriptionDoctor")
+  dispensed           Prescription[]    @relation("PrescriptionDispenser")
+  admissionsOrdered   Admission[]       @relation("AdmissionDoctor")
+  serviceOrders       ServiceOrder[]    @relation("ServiceOrderBy")
+  serviceResults      ServiceResult[]
+  stockTransactions   StockTransaction[]
+  invoicesCreated     Invoice[]
+  payments            Payment[]
+  alertsAcknowledged  VitalAlert[]
+  auditLogs           AuditLog[]
+
+  @@map("users")
+}
+
+// ───────────────────────── Danh mục ─────────────────────────
+
+model Clinic {
+  id           Int           @id @default(autoincrement())
+  code         String        @unique
+  name         String
+  room         String?
+  examFee      Int           @default(0) // giá khám (VNĐ)
+  slotCapacity Int           @default(4) // số lịch hẹn tối đa mỗi khung 30 phút
+  users        User[]
+  appointments Appointment[]
+  tickets      QueueTicket[]
+  encounters   Encounter[]
+
+  @@map("clinics")
+}
+
+model Icd10 {
+  code       String      @id
+  name       String
+  encounters Encounter[]
+
+  @@map("icd10_codes")
+}
+
+enum ServiceType {
+  LAB // xét nghiệm
+  IMAGING // chẩn đoán hình ảnh
+}
+
+model ServiceCatalog {
+  id     Int            @id @default(autoincrement())
+  code   String         @unique
+  name   String
+  type   ServiceType
+  price  Int
+  orders ServiceOrder[]
+
+  @@map("service_catalog")
+}
+
+// ───────────────────────── 2. Bệnh nhân, lịch khám, lấy số ─────────────────────────
+
+enum Gender {
+  MALE
+  FEMALE
+  OTHER
+}
+
+model Patient {
+  id              Int       @id @default(autoincrement())
+  code            String    @unique // BN000001
+  fullName        String
+  dateOfBirth     DateTime  @db.Date
+  gender          Gender
+  nationalId      String?   @unique // CCCD
+  phone           String?
+  address         String?
+  insuranceNumber String? // số thẻ BHYT
+  insuranceRate   Int? // mức hưởng BHYT: 80 | 95 | 100 (null = không có BHYT)
+  insuranceExpiry DateTime? @db.Date
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  appointments  Appointment[]
+  tickets       QueueTicket[]
+  encounters    Encounter[]
+  admissions    Admission[]
+  serviceOrders ServiceOrder[]
+  invoices      Invoice[]
+  vitalSigns    VitalSign[]
+
+  @@index([fullName])
+  @@map("patients")
+}
+
+enum AppointmentStatus {
+  BOOKED
+  CHECKED_IN
+  CANCELLED
+  NO_SHOW
+}
+
+model Appointment {
+  id          Int               @id @default(autoincrement())
+  patientId   Int
+  patient     Patient           @relation(fields: [patientId], references: [id])
+  clinicId    Int
+  clinic      Clinic            @relation(fields: [clinicId], references: [id])
+  scheduledAt DateTime // thời điểm bắt đầu khung giờ 30 phút
+  status      AppointmentStatus @default(BOOKED)
+  reason      String?
+  createdAt   DateTime          @default(now())
+  ticket      QueueTicket?
+
+  @@index([clinicId, scheduledAt])
+  @@map("appointments")
+}
+
+enum TicketStatus {
+  WAITING
+  CALLED
+  IN_PROGRESS
+  DONE
+  SKIPPED
+}
+
+model QueueTicket {
+  id            Int          @id @default(autoincrement())
+  clinicId      Int
+  clinic        Clinic       @relation(fields: [clinicId], references: [id])
+  patientId     Int
+  patient       Patient      @relation(fields: [patientId], references: [id])
+  appointmentId Int?         @unique
+  appointment   Appointment? @relation(fields: [appointmentId], references: [id])
+  date          String // YYYY-MM-DD theo giờ Việt Nam
+  number        Int
+  status        TicketStatus @default(WAITING)
+  createdAt     DateTime     @default(now())
+  calledAt      DateTime?
+  finishedAt    DateTime?
+  encounter     Encounter?
+
+  @@unique([clinicId, date, number])
+  @@index([clinicId, date, status])
+  @@map("queue_tickets")
+}
+
+// Bộ đếm số thứ tự theo phòng khám và ngày; tăng nguyên tử bằng INSERT ... ON CONFLICT
+model QueueCounter {
+  clinicId Int
+  date     String
+  last     Int    @default(0)
+
+  @@id([clinicId, date])
+  @@map("queue_counters")
+}
+
+// ───────────────────────── 3. Khám, chẩn đoán, kê đơn ─────────────────────────
+
+enum EncounterStatus {
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+model Encounter {
+  id            Int             @id @default(autoincrement())
+  code          String          @unique // LK000001
+  patientId     Int
+  patient       Patient         @relation(fields: [patientId], references: [id])
+  doctorId      Int
+  doctor        User            @relation("EncounterDoctor", fields: [doctorId], references: [id])
+  clinicId      Int
+  clinic        Clinic          @relation(fields: [clinicId], references: [id])
+  ticketId      Int?            @unique
+  ticket        QueueTicket?    @relation(fields: [ticketId], references: [id])
+  symptoms      String?
+  examination   String? // khám lâm sàng
+  pulse         Int?
+  temperature   Float?
+  bloodPressure String?
+  diagnosisCode String?
+  diagnosis     Icd10?          @relation(fields: [diagnosisCode], references: [code])
+  diagnosisNote String?
+  conclusion    String? // kết luận, hướng xử trí
+  status        EncounterStatus @default(IN_PROGRESS)
+  startedAt     DateTime        @default(now())
+  completedAt   DateTime?
+
+  prescription  Prescription?
+  serviceOrders ServiceOrder[]
+  admission     Admission?
+  invoices      Invoice[]
+
+  @@index([doctorId, status])
+  @@index([startedAt])
+  @@map("encounters")
+}
+
+enum PrescriptionStatus {
+  PENDING // chờ cấp thuốc
+  DISPENSED
+  CANCELLED
+}
+
+model Prescription {
+  id            Int                @id @default(autoincrement())
+  code          String             @unique // DT000001
+  encounterId   Int                @unique
+  encounter     Encounter          @relation(fields: [encounterId], references: [id])
+  doctorId      Int
+  doctor        User               @relation("PrescriptionDoctor", fields: [doctorId], references: [id])
+  status        PrescriptionStatus @default(PENDING)
+  note          String?
+  createdAt     DateTime           @default(now())
+  dispensedAt   DateTime?
+  dispensedById Int?
+  dispensedBy   User?              @relation("PrescriptionDispenser", fields: [dispensedById], references: [id])
+  items         PrescriptionItem[]
+  transactions  StockTransaction[]
+
+  @@index([status])
+  @@map("prescriptions")
+}
+
+model PrescriptionItem {
+  id             Int          @id @default(autoincrement())
+  prescriptionId Int
+  prescription   Prescription @relation(fields: [prescriptionId], references: [id], onDelete: Cascade)
+  medicineId     Int
+  medicine       Medicine     @relation(fields: [medicineId], references: [id])
+  quantity       Int
+  dosage         String // liều dùng, ví dụ "Sáng 1 viên, tối 1 viên sau ăn"
+  unitPrice      Int // giá tại thời điểm kê
+
+  @@map("prescription_items")
+}
+
+// ───────────────────────── 4. Hồ sơ, nhập viện, giường ─────────────────────────
+
+model Ward {
+  id         Int         @id @default(autoincrement())
+  code       String      @unique
+  name       String
+  bedRate    Int         @default(0) // giá giường / ngày (VNĐ)
+  beds       Bed[]
+  admissions Admission[]
+  users      User[]
+
+  @@map("wards")
+}
+
+enum BedStatus {
+  AVAILABLE
+  OCCUPIED
+  MAINTENANCE
+}
+
+model Bed {
+  id         Int         @id @default(autoincrement())
+  wardId     Int
+  ward       Ward        @relation(fields: [wardId], references: [id])
+  code       String // G01, G02...
+  status     BedStatus   @default(AVAILABLE)
+  admissions Admission[]
+
+  @@unique([wardId, code])
+  @@map("beds")
+}
+
+enum AdmissionStatus {
+  WAITING_BED // đã chỉ định nhập viện, chờ xếp giường
+  ADMITTED
+  DISCHARGED
+  CANCELLED
+}
+
+model Admission {
+  id            Int             @id @default(autoincrement())
+  code          String          @unique // NV000001
+  patientId     Int
+  patient       Patient         @relation(fields: [patientId], references: [id])
+  encounterId   Int?            @unique
+  encounter     Encounter?      @relation(fields: [encounterId], references: [id])
+  doctorId      Int
+  doctor        User            @relation("AdmissionDoctor", fields: [doctorId], references: [id])
+  wardId        Int
+  ward          Ward            @relation(fields: [wardId], references: [id])
+  bedId         Int?
+  bed           Bed?            @relation(fields: [bedId], references: [id])
+  reason        String
+  status        AdmissionStatus @default(WAITING_BED)
+  requestedAt   DateTime        @default(now())
+  admittedAt    DateTime?
+  dischargedAt  DateTime?
+  dischargeNote String?
+  treatmentNote String? // diễn biến, y lệnh điều trị
+
+  serviceOrders ServiceOrder[]
+  invoices      Invoice[]
+  monitor       VitalMonitor?
+  vitalSigns    VitalSign[]
+  alerts        VitalAlert[]
+
+  @@index([status])
+  @@map("admissions")
+}
+
+// ───────────────────────── 5. Chỉ định, kết quả cận lâm sàng ─────────────────────────
+
+enum OrderStatus {
+  ORDERED
+  COMPLETED
+  CANCELLED
+}
+
+model ServiceOrder {
+  id          Int            @id @default(autoincrement())
+  patientId   Int
+  patient     Patient        @relation(fields: [patientId], references: [id])
+  encounterId Int?
+  encounter   Encounter?     @relation(fields: [encounterId], references: [id])
+  admissionId Int?
+  admission   Admission?     @relation(fields: [admissionId], references: [id])
+  serviceId   Int
+  service     ServiceCatalog @relation(fields: [serviceId], references: [id])
+  orderedById Int
+  orderedBy   User           @relation("ServiceOrderBy", fields: [orderedById], references: [id])
+  status      OrderStatus    @default(ORDERED)
+  price       Int // giá tại thời điểm chỉ định
+  note        String?
+  orderedAt   DateTime       @default(now())
+  cancelledAt DateTime?
+  result      ServiceResult?
+
+  @@index([status])
+  @@map("service_orders")
+}
+
+model ServiceResult {
+  id            Int          @id @default(autoincrement())
+  orderId       Int          @unique
+  order         ServiceOrder @relation(fields: [orderId], references: [id])
+  resultText    String // kết quả chi tiết (chỉ số, mô tả)
+  conclusion    String?
+  performedById Int
+  performedBy   User         @relation(fields: [performedById], references: [id])
+  createdAt     DateTime     @default(now())
+
+  @@map("service_results")
+}
+
+// ───────────────────────── 6. Dược – kho ─────────────────────────
+
+model Medicine {
+  id               Int                @id @default(autoincrement())
+  code             String             @unique
+  name             String
+  activeIngredient String?
+  unit             String // viên, chai, ống...
+  price            Int // giá bán / đơn vị
+  minStock         Int                @default(50) // ngưỡng cảnh báo sắp hết
+  isActive         Boolean            @default(true)
+  batches          MedicineBatch[]
+  transactions     StockTransaction[]
+  prescriptionItems PrescriptionItem[]
+
+  @@index([name])
+  @@map("medicines")
+}
+
+model MedicineBatch {
+  id           Int                @id @default(autoincrement())
+  medicineId   Int
+  medicine     Medicine           @relation(fields: [medicineId], references: [id])
+  batchNo      String
+  expiryDate   DateTime           @db.Date
+  quantity     Int // số lượng còn lại trong lô
+  createdAt    DateTime           @default(now())
+  transactions StockTransaction[]
+
+  @@unique([medicineId, batchNo])
+  @@map("medicine_batches")
+}
+
+enum StockTxType {
+  IMPORT
+  EXPORT
+  ADJUST
+}
+
+model StockTransaction {
+  id             Int           @id @default(autoincrement())
+  medicineId     Int
+  medicine       Medicine      @relation(fields: [medicineId], references: [id])
+  batchId        Int
+  batch          MedicineBatch @relation(fields: [batchId], references: [id])
+  type           StockTxType
+  quantity       Int // luôn dương; chiều tăng/giảm theo type
+  prescriptionId Int?
+  prescription   Prescription? @relation(fields: [prescriptionId], references: [id])
+  userId         Int
+  user           User          @relation(fields: [userId], references: [id])
+  note           String?
+  createdAt      DateTime      @default(now())
+
+  @@index([medicineId, createdAt])
+  @@map("stock_transactions")
+}
+
+// ───────────────────────── 7. Tính phí, thanh toán ─────────────────────────
+
+enum InvoiceStatus {
+  UNPAID
+  PAID
+  CANCELLED
+}
+
+enum InvoiceItemType {
+  EXAM
+  SERVICE
+  MEDICINE
+  BED
+}
+
+model Invoice {
+  id              Int           @id @default(autoincrement())
+  code            String        @unique // HD000001
+  patientId       Int
+  patient         Patient       @relation(fields: [patientId], references: [id])
+  encounterId     Int?
+  encounter       Encounter?    @relation(fields: [encounterId], references: [id])
+  admissionId     Int?
+  admission       Admission?    @relation(fields: [admissionId], references: [id])
+  total           Int
+  insuranceRate   Int           @default(0) // % BHYT chi trả áp dụng
+  insuranceAmount Int           @default(0)
+  patientAmount   Int
+  status          InvoiceStatus @default(UNPAID)
+  createdById     Int
+  createdBy       User          @relation(fields: [createdById], references: [id])
+  createdAt       DateTime      @default(now())
+  paidAt          DateTime?
+  items           InvoiceItem[]
+  payments        Payment[]
+
+  @@index([status, createdAt])
+  @@map("invoices")
+}
+
+model InvoiceItem {
+  id          Int             @id @default(autoincrement())
+  invoiceId   Int
+  invoice     Invoice         @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  type        InvoiceItemType
+  refId       Int? // id chỉ định / thuốc / lượt khám tương ứng
+  description String
+  quantity    Int
+  unitPrice   Int
+  amount      Int
+
+  @@map("invoice_items")
+}
+
+enum PaymentMethod {
+  CASH
+  CARD
+  TRANSFER
+}
+
+model Payment {
+  id             Int           @id @default(autoincrement())
+  invoiceId      Int
+  invoice        Invoice       @relation(fields: [invoiceId], references: [id])
+  amount         Int
+  method         PaymentMethod
+  transactionRef String        @unique // mã giao dịch giả lập
+  cashierId      Int
+  cashier        User          @relation(fields: [cashierId], references: [id])
+  paidAt         DateTime      @default(now())
+
+  @@index([paidAt])
+  @@map("payments")
+}
+
+// ───────────────────────── 8. Sinh hiệu (IoT giả lập) ─────────────────────────
+
+enum SimScenario {
+  NORMAL
+  HYPOXIA // SpO2 giảm dưới 90%
+  TACHYCARDIA // nhịp tim nhanh
+  FEVER // sốt cao
+  DISCONNECTED // thiết bị ngừng gửi dữ liệu
+}
+
+model VitalMonitor {
+  id          Int         @id @default(autoincrement())
+  admissionId Int         @unique
+  admission   Admission   @relation(fields: [admissionId], references: [id])
+  deviceCode  String      @unique
+  isActive    Boolean     @default(true)
+  scenario    SimScenario @default(NORMAL)
+  startedAt   DateTime    @default(now())
+  stoppedAt   DateTime?
+  lastSeenAt  DateTime?
+
+  @@map("vital_monitors")
+}
+
+model VitalSign {
+  id          Int        @id @default(autoincrement())
+  patientId   Int
+  patient     Patient    @relation(fields: [patientId], references: [id])
+  admissionId Int?
+  admission   Admission? @relation(fields: [admissionId], references: [id])
+  heartRate   Int
+  spo2        Int
+  systolic    Int
+  diastolic   Int
+  temperature Float
+  recordedAt  DateTime   @default(now())
+
+  @@index([admissionId, recordedAt])
+  @@map("vital_signs")
+}
+
+enum AlertSeverity {
+  WARNING
+  CRITICAL
+}
+
+model VitalAlert {
+  id               Int           @id @default(autoincrement())
+  admissionId      Int
+  admission        Admission     @relation(fields: [admissionId], references: [id])
+  type             String // SPO2_LOW, HR_HIGH, HR_LOW, TEMP_HIGH, BP_HIGH, BP_LOW, DISCONNECTED
+  severity         AlertSeverity
+  message          String
+  value            Float?
+  createdAt        DateTime      @default(now())
+  acknowledgedAt   DateTime?
+  acknowledgedById Int?
+  acknowledgedBy   User?         @relation(fields: [acknowledgedById], references: [id])
+
+  @@index([admissionId, acknowledgedAt])
+  @@map("vital_alerts")
+}
+
+// ───────────────────────── Nhật ký truy cập ─────────────────────────
+
+model AuditLog {
+  id        Int      @id @default(autoincrement())
+  userId    Int?
+  user      User?    @relation(fields: [userId], references: [id])
+  username  String? // lưu lại kể cả khi đăng nhập thất bại
+  action    String // LOGIN, LOGIN_FAILED, VIEW_PATIENT_RECORD, ACCESS_DENIED, CREATE, UPDATE...
+  entity    String? // patient, prescription, invoice...
+  entityId  String?
+  detail    Json?
+  ip        String?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([entity, entityId])
+  @@map("audit_logs")
+}
+
+// Bộ sinh mã nghiệp vụ tăng dần (BN000001, LK000001, ...) an toàn khi ghi đồng thời
+model CodeSequence {
+  name  String @id
+  value Int    @default(0)
+
+  @@map("code_sequences")
+}

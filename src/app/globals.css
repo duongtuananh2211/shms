@@ -1,0 +1,31 @@
+@import "tailwindcss";
+
+@theme {
+  --color-brand-50: #eef7fb;
+  --color-brand-100: #d5ecf5;
+  --color-brand-200: #aed9ea;
+  --color-brand-300: #7cc0dc;
+  --color-brand-400: #45a0c8;
+  --color-brand-500: #2484b0;
+  --color-brand-600: #186a94;
+  --color-brand-700: #155678;
+  --color-brand-800: #154863;
+  --color-brand-900: #163d53;
+  --font-sans: var(--font-be-vietnam), ui-sans-serif, system-ui, sans-serif;
+}
+
+html {
+  color-scheme: light;
+}
+
+body {
+  @apply bg-slate-50 text-slate-900 antialiased;
+  font-family: var(--font-sans);
+}
+
+/* Khi in (bảng kê, đơn thuốc) chỉ in vùng .print-area */
+@media print {
+  aside, header, nav, .no-print { display: none !important; }
+  main { padding: 0 !important; }
+  .lg\:pl-64 { padding-left: 0 !important; }
+}
