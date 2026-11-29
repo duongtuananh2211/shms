@@ -1,9 +1,9 @@
 # SHMS – Hệ thống quản lý bệnh viện thông minh (bản MVP)
 
-Bài tập lớn môn Quản lý dự án phần mềm – Nhóm X. Mã nguồn bản MVP theo báo cáo
-`homeworks/btl/Nhom_X_Bao_cao.docx` (Phần VI: Quá trình triển khai, thực thi dự án).
+Bài tập lớn môn Quản lý dự án phần mềm – Nhóm 3. Mã nguồn bản MVP theo báo cáo
+`Nhom_3_Bao_cao.docx` (Phần VI: Quá trình triển khai, thực thi dự án).
 
-> **Trạng thái: Pha 1 – Ngoại trú** (mốc M3). Repo hiện chỉ gồm đăng nhập – phân quyền, tiếp đón – lịch khám – lấy số,
+> **Trạng thái: Pha 1 – Ngoại trú** (mốc M3; phạm vi bàn giao theo yêu cầu thay đổi CR04 ngày 29/11/2026). Repo hiện chỉ gồm đăng nhập – phân quyền, tiếp đón – lịch khám – lấy số,
 > khám – chẩn đoán – kê đơn (UC01–UC11). Các pha sau sẽ được bổ sung dần, xem [Lộ trình](#lộ-trình).
 
 ## Công nghệ (Bảng 33)
