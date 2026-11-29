@@ -108,8 +108,12 @@ export async function parseBody<T>(req: Request, schema: ZodType<T>): Promise<T>
 }
 
 /** Đọc query string thành object (để parse bằng zod). */
+/**
+ * Query string thành object. Bỏ tham số rỗng (`?roleId=`) để bộ lọc "Tất cả" được hiểu là không lọc;
+ * nếu giữ lại, `z.coerce.number()` sẽ đổi "" thành 0 và lọc ra danh sách rỗng.
+ */
 export function queryOf(req: NextRequest): Record<string, string> {
-  return Object.fromEntries(req.nextUrl.searchParams.entries());
+  return Object.fromEntries([...req.nextUrl.searchParams.entries()].filter(([, v]) => v !== ""));
 }
 
 /** Chuyển params id thành số nguyên dương hoặc ném 400. */
